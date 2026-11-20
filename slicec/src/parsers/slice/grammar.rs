@@ -401,7 +401,7 @@ fn construct_type_alias(
 fn construct_type_ref(
     parser: &Parser,
     attributes: Vec<WeakPtr<Attribute>>,
-    definition: TypeRefDefinition,
+    definition: TypeRefDefinition<dyn Type>,
     is_optional: bool,
     span: Span,
 ) -> TypeRef {
@@ -414,14 +414,14 @@ fn construct_type_ref(
     }
 }
 
-fn primitive_to_type_ref_definition(parser: &Parser, primitive: Primitive) -> TypeRefDefinition {
+fn primitive_to_type_ref_definition(parser: &Parser, primitive: Primitive) -> TypeRefDefinition<dyn Type> {
     // These unwraps are safe because the primitive types are always defined in the AST.
     let node = parser.ast.find_node(primitive.kind()).unwrap();
     let weak_ptr: WeakPtr<Primitive> = node.try_into().unwrap();
     TypeRefDefinition::Patched(upcast_weak_as!(weak_ptr, dyn Type))
 }
 
-fn anonymous_type_to_type_ref_definition<T>(parser: &mut Parser, ptr: OwnedPtr<T>) -> TypeRefDefinition
+fn anonymous_type_to_type_ref_definition<T>(parser: &mut Parser, ptr: OwnedPtr<T>) -> TypeRefDefinition<dyn Type>
 where
     T: Type + 'static,
     OwnedPtr<T>: Into<Node>,
@@ -430,7 +430,7 @@ where
     TypeRefDefinition::Patched(upcast_weak_as!(weak_ptr, dyn Type))
 }
 
-fn construct_unpatched_type_ref_definition(mut identifier: Identifier) -> TypeRefDefinition {
+fn construct_unpatched_type_ref_definition(mut identifier: Identifier) -> TypeRefDefinition<dyn Type> {
     // Remove any whitespace from the identifier so it can be looked up in the AST.
     identifier.value.retain(|c| !c.is_whitespace());
     TypeRefDefinition::Unpatched(identifier)

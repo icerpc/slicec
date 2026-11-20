@@ -222,7 +222,7 @@ TypeRef: TypeRef = {
     },
 }
 
-TypeRefDefinition: TypeRefDefinition = {
+TypeRefDefinition: TypeRefDefinition<dyn Type> = {
     Primitive => primitive_to_type_ref_definition(parser, <>),
     Result => anonymous_type_to_type_ref_definition(parser, <>),
     Sequence => anonymous_type_to_type_ref_definition(parser, <>),

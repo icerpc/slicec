@@ -76,7 +76,7 @@ implement_Scoped_Symbol_for!(TypeRef<T>, Element + ?Sized);
 implement_Attributable_for!(TypeRef<T>, Element + ?Sized);
 
 #[derive(Debug)]
-pub enum TypeRefDefinition<T: Element + ?Sized = dyn Type> {
+pub enum TypeRefDefinition<T: Element + ?Sized> {
     Patched(WeakPtr<T>),
     Unpatched(Identifier),
 }
