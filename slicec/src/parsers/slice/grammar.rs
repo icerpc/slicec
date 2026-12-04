@@ -407,6 +407,7 @@ fn construct_type_ref(
 ) -> TypeRef {
     TypeRef {
         definition,
+        underlying_alias: None,
         is_optional,
         scope: parser.current_scope.clone(),
         attributes,

@@ -87,7 +87,7 @@ impl TypeRefPatcher<'_> {
         // Simultaneously iterate through patches and AST nodes, and apply each patch to its corresponding node.
         //
         // Each match arm is broken into 2 steps, separated by a comment. First we navigate to the TypeRefs that needs
-        // patching, then we patch in its definition and any attributes it might of picked up from type aliases.
+        // patching, then we patch in its definition and type alias (if one was used).
         for (patch, element) in self.type_ref_patches.into_iter().zip(elements) {
             match patch {
                 PatchKind::BaseInterfaces(base_interface_patches) => {
@@ -97,52 +97,52 @@ impl TypeRefPatcher<'_> {
 
                     // Iterate through and patch each base interface.
                     for (j, patch) in base_interface_patches.into_iter().enumerate() {
-                        let (base_interface_ptr, attributes) = patch;
+                        let (base_interface_ptr, alias) = patch;
                         let base_interface_ref = &mut interface_ptr.borrow_mut().bases[j];
-                        base_interface_ref.patch(base_interface_ptr, attributes);
+                        base_interface_ref.patch(base_interface_ptr, alias);
                     }
                 }
-                PatchKind::FieldType((field_type_ptr, attributes)) => {
+                PatchKind::FieldType((field_type_ptr, alias)) => {
                     let field_ptr: &mut OwnedPtr<Field> = element.try_into().unwrap();
                     let field_type_ref = &mut field_ptr.borrow_mut().data_type;
-                    field_type_ref.patch(field_type_ptr, attributes);
+                    field_type_ref.patch(field_type_ptr, alias);
                 }
-                PatchKind::ParameterType((parameter_type_ptr, attributes)) => {
+                PatchKind::ParameterType((parameter_type_ptr, alias)) => {
                     let parameter_ptr: &mut OwnedPtr<Parameter> = element.try_into().unwrap();
                     let parameter_type_ref = &mut parameter_ptr.borrow_mut().data_type;
-                    parameter_type_ref.patch(parameter_type_ptr, attributes);
+                    parameter_type_ref.patch(parameter_type_ptr, alias);
                 }
-                PatchKind::EnumUnderlyingType((enum_underlying_type_ptr, attributes)) => {
+                PatchKind::EnumUnderlyingType((enum_underlying_type_ptr, alias)) => {
                     let enum_ptr: &mut OwnedPtr<Enum> = element.try_into().unwrap();
                     let enum_underlying_type_ref = enum_ptr.borrow_mut().underlying.as_mut().unwrap();
-                    enum_underlying_type_ref.patch(enum_underlying_type_ptr, attributes);
+                    enum_underlying_type_ref.patch(enum_underlying_type_ptr, alias);
                 }
-                PatchKind::TypeAliasUnderlyingType((type_alias_underlying_type_ptr, attributes)) => {
+                PatchKind::TypeAliasUnderlyingType((type_alias_underlying_type_ptr, alias)) => {
                     let type_alias_ptr: &mut OwnedPtr<TypeAlias> = element.try_into().unwrap();
                     let type_alias_underlying_type_ref = &mut type_alias_ptr.borrow_mut().underlying;
-                    type_alias_underlying_type_ref.patch(type_alias_underlying_type_ptr, attributes);
+                    type_alias_underlying_type_ref.patch(type_alias_underlying_type_ptr, alias);
                 }
                 PatchKind::ResultTypes(success_patch, failure_patch) => {
                     let result_ptr: &mut OwnedPtr<ResultType> = element.try_into().unwrap();
-                    if let Some((success_type_ptr, attributes)) = success_patch {
-                        result_ptr.borrow_mut().success_type.patch(success_type_ptr, attributes);
+                    if let Some((success_type_ptr, alias)) = success_patch {
+                        result_ptr.borrow_mut().success_type.patch(success_type_ptr, alias);
                     }
-                    if let Some((failure_type_ptr, attributes)) = failure_patch {
-                        result_ptr.borrow_mut().failure_type.patch(failure_type_ptr, attributes);
+                    if let Some((failure_type_ptr, alias)) = failure_patch {
+                        result_ptr.borrow_mut().failure_type.patch(failure_type_ptr, alias);
                     }
                 }
-                PatchKind::SequenceType((element_type_ptr, attributes)) => {
+                PatchKind::SequenceType((element_type_ptr, alias)) => {
                     let sequence_ptr: &mut OwnedPtr<Sequence> = element.try_into().unwrap();
                     let element_type_ref = &mut sequence_ptr.borrow_mut().element_type;
-                    element_type_ref.patch(element_type_ptr, attributes);
+                    element_type_ref.patch(element_type_ptr, alias);
                 }
                 PatchKind::DictionaryTypes(key_patch, value_patch) => {
                     let dictionary_ptr: &mut OwnedPtr<Dictionary> = element.try_into().unwrap();
-                    if let Some((key_type_ptr, attributes)) = key_patch {
-                        dictionary_ptr.borrow_mut().key_type.patch(key_type_ptr, attributes);
+                    if let Some((key_type_ptr, alias)) = key_patch {
+                        dictionary_ptr.borrow_mut().key_type.patch(key_type_ptr, alias);
                     }
-                    if let Some((value_type_ptr, attributes)) = value_patch {
-                        dictionary_ptr.borrow_mut().value_type.patch(value_type_ptr, attributes);
+                    if let Some((value_type_ptr, alias)) = value_patch {
+                        dictionary_ptr.borrow_mut().value_type.patch(value_type_ptr, alias);
                     }
                 }
                 PatchKind::None => {}
@@ -166,14 +166,15 @@ impl TypeRefPatcher<'_> {
         let lookup_result = ast
             .find_node_with_scope(&identifier.value, type_ref.module_scope())
             .and_then(|node| {
+                // TODO move the deprecation check into a validator.
                 // We perform the deprecation check here instead of the validators since we need to check type-aliases
-                // which are resolved and erased after TypeRef patching is completed.
+                // which are resolved after TypeRef patching is completed.
                 self.check_for_deprecated_type(type_ref, node);
 
                 if let Node::TypeAlias(type_alias) = node {
-                    self.resolve_type_alias(type_alias.borrow(), ast)
+                    self.resolve_type_alias(type_alias.downgrade(), ast)
                 } else {
-                    try_into_patch(node, Vec::new())
+                    try_into_patch(node, None)
                 }
             });
 
@@ -210,7 +211,11 @@ impl TypeRefPatcher<'_> {
         }
     }
 
-    fn resolve_type_alias<'a, T>(&mut self, type_alias: &'a TypeAlias, ast: &'a Ast) -> Result<Patch<T>, LookupError>
+    fn resolve_type_alias<'a, T>(
+        &mut self,
+        type_alias: WeakPtr<TypeAlias>,
+        ast: &'a Ast,
+    ) -> Result<Patch<T>, LookupError>
     where
         T: Element + ?Sized,
         &'a Node: TryInto<WeakPtr<T>, Error = LookupError>,
@@ -222,8 +227,7 @@ impl TypeRefPatcher<'_> {
         // While resolving the chain, if we see a type alias already in this vector, a cycle is present.
         let mut type_alias_chain = Vec::new();
 
-        let mut attributes: Vec<WeakPtr<Attribute>> = Vec::new();
-        let mut current_type_alias = type_alias;
+        let mut current_type_alias = type_alias.borrow();
         loop {
             let type_alias_id = current_type_alias.module_scoped_identifier();
 
@@ -254,7 +258,6 @@ impl TypeRefPatcher<'_> {
 
             type_alias_chain.push(current_type_alias.module_scoped_identifier());
             let underlying_type = &current_type_alias.underlying;
-            attributes.extend(underlying_type.attributes.clone());
 
             // If we hit a type alias that is already patched, we immediately return its underlying type.
             // Otherwise we retrieve the alias' type string and try to resolve it in the ast.
@@ -263,7 +266,7 @@ impl TypeRefPatcher<'_> {
                     // Lookup the node that is being aliased in the AST, and convert it into a patch.
                     // TODO: when `T = dyn Type` we can skip this, and use `ptr.clone()` directly.
                     let node = ast.as_slice().iter().find(|node| ptr == &<&dyn Element>::from(*node));
-                    return try_into_patch(node.unwrap(), attributes);
+                    return try_into_patch(node.unwrap(), Some(type_alias));
                 }
                 TypeRefDefinition::Unpatched(identifier) => identifier,
             };
@@ -274,13 +277,13 @@ impl TypeRefPatcher<'_> {
             if let Node::TypeAlias(next_type_alias) = node {
                 current_type_alias = next_type_alias.borrow();
             } else {
-                return try_into_patch(node, attributes);
+                return try_into_patch(node, Some(type_alias));
             }
         }
     }
 }
 
-type Patch<T> = (WeakPtr<T>, Vec<WeakPtr<Attribute>>);
+type Patch<T> = (WeakPtr<T>, Option<WeakPtr<TypeAlias>>);
 
 #[derive(Default)]
 enum PatchKind {
@@ -296,9 +299,9 @@ enum PatchKind {
     DictionaryTypes(Option<Patch<dyn Type>>, Option<Patch<dyn Type>>),
 }
 
-fn try_into_patch<'a, T: ?Sized>(node: &'a Node, attributes: Vec<WeakPtr<Attribute>>) -> Result<Patch<T>, LookupError>
+fn try_into_patch<'a, T: ?Sized>(node: &'a Node, alias: Option<WeakPtr<TypeAlias>>) -> Result<Patch<T>, LookupError>
 where
     &'a Node: TryInto<WeakPtr<T>, Error = LookupError>,
 {
-    node.try_into().map(|ptr| (ptr, attributes))
+    node.try_into().map(|ptr| (ptr, alias))
 }
