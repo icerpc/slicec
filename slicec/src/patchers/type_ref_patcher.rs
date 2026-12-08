@@ -171,11 +171,11 @@ impl TypeRefPatcher<'_> {
                 // which are resolved after TypeRef patching is completed.
                 self.check_for_deprecated_type(type_ref, node);
 
-                if let Node::TypeAlias(type_alias) = node {
-                    self.resolve_type_alias(type_alias.downgrade(), ast)
-                } else {
-                    try_into_patch(node, None)
-                }
+                let (resolved_node, alias) = match node {
+                    Node::TypeAlias(alias) => (self.resolve_type_alias(alias.borrow(), ast)?, Some(alias.downgrade())),
+                    _ => (node, None),
+                };
+                resolved_node.try_into().map(|ptr| (ptr, alias))
             });
 
         // If we resolved a definition for the type reference, return it, otherwise report what went wrong.
@@ -211,15 +211,7 @@ impl TypeRefPatcher<'_> {
         }
     }
 
-    fn resolve_type_alias<'a, T>(
-        &mut self,
-        type_alias: WeakPtr<TypeAlias>,
-        ast: &'a Ast,
-    ) -> Result<Patch<T>, LookupError>
-    where
-        T: Element + ?Sized,
-        &'a Node: TryInto<WeakPtr<T>, Error = LookupError>,
-    {
+    fn resolve_type_alias<'a>(&mut self, type_alias: &'a TypeAlias, ast: &'a Ast) -> Result<&'a Node, LookupError> {
         // TODO this function is run once per type-alias usage, so we will report multiple errors for cyclic aliases,
         // once for each use. It would be better to only report a single error per cyclic alias.
 
@@ -227,7 +219,7 @@ impl TypeRefPatcher<'_> {
         // While resolving the chain, if we see a type alias already in this vector, a cycle is present.
         let mut type_alias_chain = Vec::new();
 
-        let mut current_type_alias = type_alias.borrow();
+        let mut current_type_alias = type_alias;
         loop {
             let type_alias_id = current_type_alias.module_scoped_identifier();
 
@@ -263,10 +255,10 @@ impl TypeRefPatcher<'_> {
             // Otherwise we retrieve the alias' type string and try to resolve it in the ast.
             let identifier = match &underlying_type.definition {
                 TypeRefDefinition::Patched(ptr) => {
-                    // Lookup the node that is being aliased in the AST, and convert it into a patch.
-                    // TODO: when `T = dyn Type` we can skip this, and use `ptr.clone()` directly.
+                    // Lookup the node that is being aliased in the AST.
+                    // TODO: for `dyn Type` we could skip this, and use `ptr.clone()` directly.
                     let node = ast.as_slice().iter().find(|node| ptr == &<&dyn Element>::from(*node));
-                    return try_into_patch(node.unwrap(), Some(type_alias));
+                    return Ok(node.unwrap());
                 }
                 TypeRefDefinition::Unpatched(identifier) => identifier,
             };
@@ -277,7 +269,7 @@ impl TypeRefPatcher<'_> {
             if let Node::TypeAlias(next_type_alias) = node {
                 current_type_alias = next_type_alias.borrow();
             } else {
-                return try_into_patch(node, Some(type_alias));
+                return Ok(node);
             }
         }
     }
@@ -297,11 +289,4 @@ enum PatchKind {
     ResultTypes(Option<Patch<dyn Type>>, Option<Patch<dyn Type>>),
     SequenceType(Patch<dyn Type>),
     DictionaryTypes(Option<Patch<dyn Type>>, Option<Patch<dyn Type>>),
-}
-
-fn try_into_patch<'a, T: ?Sized>(node: &'a Node, alias: Option<WeakPtr<TypeAlias>>) -> Result<Patch<T>, LookupError>
-where
-    &'a Node: TryInto<WeakPtr<T>, Error = LookupError>,
-{
-    node.try_into().map(|ptr| (ptr, alias))
 }
