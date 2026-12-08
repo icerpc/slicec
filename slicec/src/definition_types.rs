@@ -62,7 +62,7 @@ impl EncodeInto for &TypeRef {
 
         // Encode the actual fields.
         encoder.encode(&self.type_id)?;
-        encoder.encode(&self.is_optional)?;
+        encoder.encode(self.is_optional)?;
         encoder.encode(&self.type_attributes)?;
         if let Some(alias) = &self.underlying_alias {
             encoder.encode(alias)?;
