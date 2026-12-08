@@ -171,12 +171,11 @@ impl TypeRefPatcher<'_> {
                 // which are resolved after TypeRef patching is completed.
                 self.check_for_deprecated_type(type_ref, node);
 
-                if let Node::TypeAlias(alias) = node {
-                    self.resolve_type_alias(alias.borrow(), ast)
-                        .and_then(|resolved_node| resolved_node.try_into().map(|ptr| (ptr, Some(alias.downgrade()))))
-                } else {
-                    node.try_into().map(|ptr| (ptr, None))
-                }
+                let (resolved_node, alias) = match node {
+                    Node::TypeAlias(alias) => (self.resolve_type_alias(alias.borrow(), ast)?, Some(alias.downgrade())),
+                    _ => (node, None),
+                };
+                resolved_node.try_into().map(|ptr| (ptr, alias))
             });
 
         // If we resolved a definition for the type reference, return it, otherwise report what went wrong.
@@ -212,11 +211,7 @@ impl TypeRefPatcher<'_> {
         }
     }
 
-    fn resolve_type_alias<'a, T>(&mut self, type_alias: &'a TypeAlias, ast: &'a Ast) -> Result<&'a Node, LookupError>
-    where
-        T: Element + ?Sized,
-        &'a Node: TryInto<WeakPtr<T>, Error = LookupError>,
-    {
+    fn resolve_type_alias<'a>(&mut self, type_alias: &'a TypeAlias, ast: &'a Ast) -> Result<&'a Node, LookupError> {
         // TODO this function is run once per type-alias usage, so we will report multiple errors for cyclic aliases,
         // once for each use. It would be better to only report a single error per cyclic alias.
 
@@ -260,8 +255,8 @@ impl TypeRefPatcher<'_> {
             // Otherwise we retrieve the alias' type string and try to resolve it in the ast.
             let identifier = match &underlying_type.definition {
                 TypeRefDefinition::Patched(ptr) => {
-                    // Lookup the node that is being aliased in the AST, and convert it into a patch.
-                    // TODO: when `T = dyn Type` we can skip this, and use `ptr.clone()` directly.
+                    // Lookup the node that is being aliased in the AST.
+                    // TODO: for `dyn Type` we could skip this, and use `ptr.clone()` directly.
                     let node = ast.as_slice().iter().find(|node| ptr == &<&dyn Element>::from(*node));
                     return Ok(node.unwrap());
                 }
