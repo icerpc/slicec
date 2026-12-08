@@ -7,6 +7,7 @@ use crate::utils::ptr_util::WeakPtr;
 #[derive(Debug)]
 pub struct TypeRef<T: Element + ?Sized = dyn Type> {
     pub definition: TypeRefDefinition<T>,
+    pub underlying_alias: Option<WeakPtr<TypeAlias>>,
     pub is_optional: bool,
     pub scope: Scope,
     pub attributes: Vec<WeakPtr<Attribute>>,
@@ -21,12 +22,15 @@ impl<T: Element + ?Sized> TypeRef<T> {
         }
     }
 
-    pub(crate) fn patch(&mut self, ptr: WeakPtr<T>, additional_attributes: Vec<WeakPtr<Attribute>>) {
+    pub fn underlying_alias(&self) -> Option<&TypeAlias> {
+        self.underlying_alias.as_ref().map(WeakPtr::borrow)
+    }
+
+    pub(crate) fn patch(&mut self, ptr: WeakPtr<T>, alias: Option<WeakPtr<TypeAlias>>) {
         // Assert that the typeref hasn't already been patched.
         debug_assert!(matches!(&self.definition, TypeRefDefinition::Unpatched(_)));
-
         self.definition = TypeRefDefinition::Patched(ptr);
-        self.attributes.extend(additional_attributes);
+        self.underlying_alias = alias;
     }
 
     pub(crate) fn downcast<U: Element + 'static>(&self) -> Result<TypeRef<U>, ()> {
@@ -40,6 +44,7 @@ impl<T: Element + ?Sized> TypeRef<T> {
 
         Ok(TypeRef {
             definition,
+            underlying_alias: self.underlying_alias.clone(),
             is_optional: self.is_optional,
             scope: self.scope.clone(),
             attributes: self.attributes.clone(),
@@ -70,10 +75,23 @@ impl<T: Element + ?Sized> std::ops::Deref for TypeRef<T> {
     }
 }
 
+impl Attributable for TypeRef<dyn Type> {
+    fn attributes(&self) -> Vec<&Attribute> {
+        let mut attributes_list: Vec<_> = self.attributes.iter().map(WeakPtr::borrow).collect();
+        if let Some(alias) = self.underlying_alias() {
+            attributes_list.extend(alias.underlying.attributes());
+        }
+        attributes_list
+    }
+
+    fn all_attributes(&self) -> Vec<&Attribute> {
+        self.attributes()
+    }
+}
+
 implement_Element_for!(TypeRef<T>, "type reference", Element + ?Sized);
 implement_Symbol_for!(TypeRef<T>, Element + ?Sized);
 implement_Scoped_Symbol_for!(TypeRef<T>, Element + ?Sized);
-implement_Attributable_for!(TypeRef);
 
 #[derive(Debug)]
 pub enum TypeRefDefinition<T: Element + ?Sized> {

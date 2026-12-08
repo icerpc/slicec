@@ -795,4 +795,189 @@ mod attributes {
             assert_eq!(attribute.directive, directive);
         }
     }
+
+    mod type_aliases {
+        use super::*;
+        use slicec::grammar::*;
+        use test_case::test_case;
+
+        /// Returns the directives of every attribute on the provided element (including inherited ones), in order.
+        fn directives_on(element: &impl Attributable) -> Vec<&str> {
+            element.attributes().into_iter().map(|a| a.kind.directive()).collect()
+        }
+
+        #[test]
+        fn type_refs_inherit_attributes_from_type_aliases() {
+            // Arrange
+            let slice = "
+                module Test
+
+                typealias MyInt = [test::foo(\"1\")] [test::alias] varuint32
+
+                struct S {
+                    a: MyInt
+                    b: [test::foo(\"2\")][test::field] MyInt
+                    c: [test::field] varuint32
+                }
+            ";
+
+            // Act
+            let ast = parse_for_ast(slice);
+
+            // Assert
+            let field_a = ast.find_symbol_by_id::<Field>("Test::S::a").unwrap();
+            let field_b = ast.find_symbol_by_id::<Field>("Test::S::b").unwrap();
+            let field_c = ast.find_symbol_by_id::<Field>("Test::S::c").unwrap();
+
+            // A type-ref's own attributes always come first, followed by any it inherited from a type-alias.
+            let expected_a = ["test::foo", "test::alias"];
+            let expected_b = ["test::foo", "test::field", "test::foo", "test::alias"];
+            let expected_c = ["test::field"];
+            assert_eq!(directives_on(&field_a.data_type), expected_a);
+            assert_eq!(directives_on(&field_b.data_type), expected_b);
+            assert_eq!(directives_on(&field_c.data_type), expected_c);
+
+            // A type-ref's own attributes always take priority over any it inherited from a type-alias.
+            let field_b_attribute = field_b.data_type.find_attribute::<Unparsed>().unwrap();
+            assert_eq!(field_b_attribute.args, vec!["2".to_owned()]);
+        }
+
+        #[test]
+        fn type_refs_inherit_attributes_through_chains_of_type_aliases() {
+            // Arrange
+            let slice = "
+                module Test
+
+                typealias A = [test::a1] [test::a2] B
+                typealias B = C
+                typealias C = [test::c] D
+                typealias D = [test::d] string
+
+                struct S {
+                    a: [test::field] A
+                    b: B
+                }
+            ";
+
+            // Act
+            let ast = parse_for_ast(slice);
+
+            // Assert: attributes are ordered from the outermost type-alias to the innermost one.
+            let field_a = ast.find_symbol_by_id::<Field>("Test::S::a").unwrap();
+            let expected_a = ["test::field", "test::a1", "test::a2", "test::c", "test::d"];
+            assert_eq!(directives_on(&field_a.data_type), expected_a);
+
+            let field_b = ast.find_symbol_by_id::<Field>("Test::S::b").unwrap();
+            assert_eq!(directives_on(&field_b.data_type), ["test::c", "test::d"]);
+
+            // Assert: the type-aliases themselves also inherit from any type-aliases that they use.
+            let underlying_directives = |identifier: &str| {
+                let type_alias = ast.find_symbol_by_id::<TypeAlias>(identifier).unwrap();
+                directives_on(&type_alias.underlying)
+            };
+            assert_eq!(underlying_directives("Test::A"), [
+                "test::a1", "test::a2", "test::c", "test::d"
+            ]);
+            assert_eq!(underlying_directives("Test::B"), ["test::c", "test::d"]);
+            assert_eq!(underlying_directives("Test::C"), ["test::c", "test::d"]);
+            assert_eq!(underlying_directives("Test::D"), ["test::d"]);
+        }
+
+        #[test]
+        fn attributes_on_the_type_alias_itself_are_not_inherited() {
+            // Arrange
+            let slice = "
+                module Test
+
+                [test::definition]
+                typealias MyInt = [test::underlying] varuint32
+
+                struct S {
+                    a: MyInt
+                }
+            ";
+
+            // Act
+            let ast = parse_for_ast(slice);
+
+            // Assert
+            let type_alias = ast.find_symbol_by_id::<TypeAlias>("Test::MyInt").unwrap();
+            let field = ast.find_symbol_by_id::<Field>("Test::S::a").unwrap();
+
+            assert_eq!(directives_on(type_alias), ["test::definition"]);
+            assert_eq!(directives_on(&field.data_type), ["test::underlying"]);
+        }
+
+        #[test]
+        fn nested_type_refs_only_inherit_attributes_from_their_own_type_aliases() {
+            // Arrange
+            let slice = "
+                module Test
+
+                typealias K = [test::k] varuint32
+                typealias V = [test::v] string
+                typealias Seq = [test::seq] Sequence<[test::element] V>
+                typealias Dict = [test::dict] Dictionary<[test::key] K, [test::value] Seq>
+
+                struct S {
+                    a: [test::field] Dict
+                    b: Result<[test::success] Seq, [test::failure] K>
+                }
+            ";
+
+            // Act
+            let ast = parse_for_ast(slice);
+
+            // Assert
+            let field_a = ast.find_symbol_by_id::<Field>("Test::S::a").unwrap();
+            assert_eq!(directives_on(&field_a.data_type), ["test::field", "test::dict"]);
+
+            let Types::Dictionary(dictionary) = field_a.data_type.concrete_type() else { panic!() };
+            assert_eq!(directives_on(&dictionary.key_type), ["test::key", "test::k"]);
+            assert_eq!(directives_on(&dictionary.value_type), ["test::value", "test::seq"]);
+
+            let Types::Sequence(sequence) = dictionary.value_type.concrete_type() else { panic!() };
+            assert_eq!(directives_on(&sequence.element_type), ["test::element", "test::v"]);
+
+            let field_b = ast.find_symbol_by_id::<Field>("Test::S::b").unwrap();
+            assert!(field_b.data_type.attributes().is_empty());
+
+            let Types::ResultType(result_type) = field_b.data_type.concrete_type() else { panic!() };
+            assert_eq!(directives_on(&result_type.success_type), ["test::success", "test::seq"]);
+            assert_eq!(directives_on(&result_type.failure_type), ["test::failure", "test::k"]);
+        }
+
+        #[test_case("typealias A = [test::a] A"; "self referential")]
+        #[test_case("typealias A = [test::a] B \n typealias B = [test::b] A"; "cyclic")]
+        #[test_case("typealias A = [test::a] B \n typealias B = [test::b] Missing"; "nonexistent")]
+        fn attributes_are_not_inherited_from_unresolvable_type_aliases(definitions: &str) {
+            // Arrange
+            let slice = format!(
+                "
+                    module Test
+
+                    {definitions}
+
+                    struct S {{
+                        a: [test::field] A
+                    }}
+                "
+            );
+
+            // Act
+            let compilation_state = parse(slice, None);
+
+            // Assert
+            assert!(compilation_state.diagnostics.has_errors());
+
+            // Even though compilation failed, it should still be safe to retrieve the attributes of the type-refs.
+            // And since we couldn't resolve their type-aliases, we should only see their own attributes.
+            let ast = &compilation_state.ast;
+            let field = ast.find_symbol_by_id::<Field>("Test::S::a").unwrap();
+            assert_eq!(directives_on(&field.data_type), ["test::field"]);
+
+            let type_alias = ast.find_symbol_by_id::<TypeAlias>("Test::A").unwrap();
+            assert_eq!(directives_on(&type_alias.underlying), ["test::a"]);
+        }
+    }
 }
