@@ -105,7 +105,7 @@ mod typealias {
 
         // Assert
         let int_type_alias = ast.find_symbol_by_id::<TypeAlias>("Test::MyInt").unwrap();
-        let string_type_alias = ast.find_symbol_by_id::<TypeAlias>("Test::MyDict").unwrap();
+        let dict_type_alias = ast.find_symbol_by_id::<TypeAlias>("Test::MyDict").unwrap();
         let field_a = ast.find_symbol_by_id::<Field>("Test::S::a").unwrap();
         let field_b = ast.find_symbol_by_id::<Field>("Test::S::b").unwrap();
         let op1 = ast.find_symbol_by_id::<Operation>("Test::I::op1").unwrap();
@@ -119,8 +119,8 @@ mod typealias {
         assert!(std::ptr::eq(get_alias(field_a), int_type_alias));
         assert!(std::ptr::eq(get_alias(field_b), int_type_alias));
         assert!(std::ptr::eq(get_alias(op1.parameters()[0]), int_type_alias));
-        assert!(std::ptr::eq(get_alias(op1.return_members()[0]), string_type_alias));
-        assert!(std::ptr::eq(get_alias(op2.return_members()[0]), string_type_alias));
+        assert!(std::ptr::eq(get_alias(op1.return_members()[0]), dict_type_alias));
+        assert!(std::ptr::eq(get_alias(op2.return_members()[0]), dict_type_alias));
         assert!(std::ptr::eq(get_alias(op2.return_members()[1]), int_type_alias));
 
         // Ensure that preserving the type-alias doesn't interfere with the rest of the type-reference.
