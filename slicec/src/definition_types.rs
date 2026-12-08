@@ -55,7 +55,22 @@ pub struct TypeRef {
     pub type_attributes: Vec<Attribute>,
     pub underlying_alias: Option<TypeId>,
 }
-implement_encode_into_for_struct!(TypeRef, type_id, is_optional, type_attributes);
+impl EncodeInto for &TypeRef {
+    fn encode_into(self, encoder: &mut Encoder<impl OutputTarget>) -> Result<()> {
+        // Encode the bit-sequence. With only one optional, this is just a bool.
+        encoder.encode(self.underlying_alias.is_some())?;
+
+        // Encode the actual fields.
+        encoder.encode(&self.type_id)?;
+        encoder.encode(&self.is_optional)?;
+        encoder.encode(&self.type_attributes)?;
+        if let Some(alias) = &self.underlying_alias {
+            encoder.encode(alias)?;
+        }
+        encoder.encode_varint(TAG_END_MARKER)?;
+        Ok(())
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct EntityInfo {
