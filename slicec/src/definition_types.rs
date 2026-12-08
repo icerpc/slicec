@@ -53,6 +53,7 @@ pub struct TypeRef {
     pub type_id: TypeId,
     pub is_optional: bool,
     pub type_attributes: Vec<Attribute>,
+    pub underlying_alias: Option<TypeId>,
 }
 implement_encode_into_for_struct!(TypeRef, type_id, is_optional, type_attributes);
 

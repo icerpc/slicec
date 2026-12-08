@@ -465,6 +465,7 @@ impl SliceFileContentsConverter {
             type_id: self.get_type_id_for(type_ref),
             is_optional: type_ref.is_optional,
             type_attributes: get_attributes_from(type_ref.attributes()),
+            underlying_alias: type_ref.underlying_alias().map(|alias| alias.module_scoped_identifier()),
         }
     }
 
