@@ -24,6 +24,7 @@ struct TypeRef {
     typeId: TypeId
     isOptional: bool
     typeAttributes: Sequence<Attribute>
+    underlyingAlias: TypeId?
 }
 
 struct EntityInfo {
